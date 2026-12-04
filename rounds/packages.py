@@ -100,3 +100,19 @@ class PackageRegistry:
         if row is None:
             return None
         return AnonymousBundle.from_payload(json.loads(row['payload_json']))
+
+    def package_for_desk(self, round_id, desk_id):
+        row = self.connection.execute(
+            'SELECT payload_json FROM issued_packages WHERE round_id = ? AND desk_id = ?',
+            (round_id, desk_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return AnonymousBundle.from_payload(json.loads(row['payload_json']))
+
+    def packages_for_desk(self, desk_id):
+        rows = self.connection.execute(
+            'SELECT payload_json FROM issued_packages WHERE desk_id = ? ORDER BY round_id, bundle_id',
+            (desk_id,),
+        ).fetchall()
+        return [AnonymousBundle.from_payload(json.loads(row['payload_json'])) for row in rows]

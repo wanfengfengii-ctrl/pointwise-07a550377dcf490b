@@ -2,6 +2,14 @@ import argparse
 
 from http_io import HttpError, JsonHandler, LoopbackServer, open_database, run_server
 from input_fields import fields, identifier
+from listening.blind import (
+    BlindBasisConflict,
+    BlindBasisMissing,
+    BlindBasisStore,
+    ProtectedEvidencePending,
+    ProtectedOverlap,
+    parse_blind_envelope,
+)
 from listening.bundles import BundleIdentityConflict, BundleStore
 from listening.delivery import ListeningItemNotFound, deliver_listening
 from listening.history import get_listen_receipt
@@ -15,6 +23,10 @@ class DeskHandler(JsonHandler):
         BundleIdentityConflict: 409,
         ListeningItemNotFound: 404,
         RequestConflict: 409,
+        BlindBasisConflict: 409,
+        BlindBasisMissing: 404,
+        ProtectedOverlap: 409,
+        ProtectedEvidencePending: 202,
     }
 
     def do_GET(self):
@@ -39,6 +51,11 @@ class DeskHandler(JsonHandler):
             if parts == ['bundles']:
                 bundle = BundleStore(connection, desk_id).load(AnonymousBundle.from_payload(body))
                 return 201, {'round_id': bundle.round_id, 'bundle_id': bundle.bundle_id}
+            if len(parts) == 3 and parts[0] == 'rounds' and parts[2] == 'blind-basis':
+                BlindBasisStore(connection, desk_id).install(
+                    parse_blind_envelope(body), identifier(parts[1]),
+                )
+                return 200, {'status': 'installed'}
             if len(parts) == 3 and parts[0] == 'rounds' and parts[2] == 'listen':
                 fields(body, 'request_id', 'item_id')
                 result = deliver_listening(
@@ -55,6 +72,7 @@ def serve_desk(db_path, desk_id, port=0, *, handler_class=DeskHandler):
         BundleStore.initialize(connection, desk_id)
         ReceiptStore.initialize(connection)
         RequestStore.initialize(connection)
+        BlindBasisStore.initialize(connection)
     return LoopbackServer(port, handler_class, db_path=db_path, desk_id=desk_id)
 
 

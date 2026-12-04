@@ -3,8 +3,9 @@ from uuid import uuid4
 from catalog.compare import IncompatibleTakes, compare_takes
 from catalog.materials import extract_frames
 from catalog.takes import TakeCatalog
-from input_fields import fields, identifier, two_identifiers
+from input_fields import InputError, identifier, two_identifiers
 from rounds.aliases import assign_aliases
+from rounds.blind import BLIND_ITEMS, BlindRound, BlindRoundStore
 from rounds.groups import DeskAssignment, IssuedRound, RoundStore
 from rounds.packages import AnonymousItem, PackageRegistry, make_bundle
 from rounds.source_map import FrozenSource, SourceMap
@@ -15,10 +16,22 @@ class RoundConflict(Exception):
 
 
 def issue_round(connection, payload):
-    fields(payload, 'round_id', 'revision_ids', 'tolerance_ms', 'desk_ids')
+    if not isinstance(payload, dict):
+        raise InputError('expected a JSON object')
+    allowed = {'round_id', 'revision_ids', 'tolerance_ms', 'desk_ids', 'blind_first_item'}
+    if payload.keys() - allowed:
+        raise InputError('unexpected round field')
+    for name in ('round_id', 'revision_ids', 'tolerance_ms', 'desk_ids'):
+        if name not in payload:
+            raise InputError('missing round field: ' + name)
     round_id = identifier(payload['round_id'])
     revision_ids = two_identifiers(payload['revision_ids'])
     desk_ids = two_identifiers(payload['desk_ids'])
+    blind_item = None
+    if 'blind_first_item' in payload:
+        blind_item = identifier(payload['blind_first_item'])
+        if blind_item not in BLIND_ITEMS:
+            raise InputError('blind_first_item must be X or Y')
     catalog = TakeCatalog(connection)
     rounds = RoundStore(connection)
     packages = PackageRegistry(connection)
@@ -35,6 +48,8 @@ def issue_round(connection, payload):
 
         assignments = tuple(DeskAssignment(desk, seat) for seat, desk in enumerate(desk_ids, 1))
         rounds.insert(IssuedRound(round_id, assignments))
+        if blind_item is not None:
+            BlindRoundStore(connection).insert(BlindRound(round_id, blind_item))
         items, provenance = [], []
         for item_id, revision in assign_aliases(revisions):
             items.append(AnonymousItem(

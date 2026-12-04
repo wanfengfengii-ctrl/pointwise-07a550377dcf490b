@@ -12,6 +12,7 @@ from reviews.entries import ReviewIdentityConflict, ReviewStore
 from reviews.imports import HearingImportConflict, HearingImportStore, import_hearing
 from reviews.matching import ReviewEvidenceConflict
 from reviews.service import submit_review
+from rounds.blind import BlindBasisUnavailable, BlindRoundStore, build_blind_basis
 from rounds.groups import RoundStore
 from rounds.issue import RoundConflict, issue_round
 from rounds.packages import PackageRegistry
@@ -23,6 +24,7 @@ class OfficeHandler(JsonHandler):
         InvalidTake: 422,
         IncompatibleTakes: 422,
         RoundConflict: 409,
+        BlindBasisUnavailable: 404,
         HearingImportConflict: 409,
         ReviewEvidenceConflict: 409,
         ReviewIdentityConflict: 409,
@@ -39,6 +41,12 @@ class OfficeHandler(JsonHandler):
     def _get(self, parts, _body):
         if parts == ['health']:
             return 200, {'status': 'ready'}
+        if (len(parts) == 4 and parts[0] == 'rounds'
+                and parts[2] == 'blind-basis'):
+            round_id, desk_id = identifier(parts[1]), identifier(parts[3])
+            with open_database(self.server.db_path) as connection:
+                basis = build_blind_basis(connection, round_id, desk_id)
+            return 200, basis
         if len(parts) != 2 or parts[0] != 'books':
             raise HttpError(404, 'unknown office route')
         with open_database(self.server.db_path) as connection:
@@ -70,7 +78,7 @@ class OfficeHandler(JsonHandler):
 def serve_office(db_path, port=0, *, handler_class=OfficeHandler):
     with open_database(db_path) as connection:
         for store in (TakeCatalog, RoundStore, PackageRegistry, SourceMap,
-                      HearingImportStore, ReviewStore, BookHistory):
+                      BlindRoundStore, HearingImportStore, ReviewStore, BookHistory):
             store.initialize(connection)
     return LoopbackServer(port, handler_class, db_path=db_path)
 
